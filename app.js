@@ -1226,7 +1226,10 @@ function renderMonitorView(el) {
       <div class="panel">
         <div class="panel-head">
           <h2 class="panel-title">最近发布任务 · ${esc(latestJob.postId)}</h2>
-          <span class="badge ${latestJob.status === "done" ? "ok" : latestJob.status === "error" ? "err" : "warn"}">${latestJob.status === "running" ? "执行中" : latestJob.status === "done" ? "已结束" : "异常"}</span>
+          <div style="display:flex;gap:8px;align-items:center">
+            ${latestJob.status === "running" ? `<button class="btn btn-danger btn-xs" id="btnStopRunningJob">停止任务</button>` : ""}
+            <span class="badge ${latestJob.status === "done" ? "ok" : latestJob.status === "error" ? "err" : "warn"}">${latestJob.status === "running" ? "执行中" : latestJob.status === "done" ? "已结束" : "异常"}</span>
+          </div>
         </div>
         <div class="log-box">${esc((latestJob.logs || []).join("\n") || "等待日志…")}</div>
       </div>
@@ -1267,6 +1270,12 @@ function renderMonitorView(el) {
 
   document.getElementById("goSettingsBtn")?.addEventListener("click", () => setView("settings"));
   document.getElementById("btnRefreshMonitor")?.addEventListener("click", refreshAll);
+  document.getElementById("btnStopRunningJob")?.addEventListener("click", async () => {
+    if (!latestJob) return;
+    await api(`/api/jobs/${encodeURIComponent(latestJob.id)}/stop`, { method: "POST" });
+    toast("已发送停止信号");
+    await refreshAll();
+  });
   el.querySelectorAll("[data-open-login]").forEach((btn) => {
     btn.onclick = async () => {
       const p = btn.getAttribute("data-open-login");
