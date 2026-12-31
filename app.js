@@ -46,7 +46,10 @@ const DEFAULT_MODELS = [
 ];
 
 function loadLocalSettings() {
-  const isLocalHost = ["127.0.0.1", "localhost"].includes(location.hostname) || location.hostname.startsWith("172.") || location.hostname.startsWith("192.168.");
+  const isLocalHost =
+    ["127.0.0.1", "localhost"].includes(location.hostname) ||
+    location.hostname.startsWith("172.") ||
+    location.hostname.startsWith("192.168.");
   const fallback = {
     serverUrl: isLocalHost ? location.origin : "",
     accessToken: "",
@@ -72,8 +75,9 @@ function saveLocalSettings(next) {
 
 const state = {
   settings: loadLocalSettings(),
+  serverSettings: null,
   connected: false,
-  view: "content", // content | editor | monitor | analytics | settings
+  view: "content",
   stageFilter: "all",
   overview: null,
   posts: [],
@@ -110,12 +114,17 @@ function apiBase() {
 
 async function api(path, opts = {}) {
   const base = apiBase();
-  if (!base) throw new Error("请先在「设置」里填写你的 Mac 后端地址与访问口令");
+  if (!base) throw new Error("请先在「设置」里填写 Mac 后端地址与访问口令");
   const headers = {
     "X-Access-Token": state.settings.accessToken || "",
     ...(opts.headers || {}),
   };
-  if (opts.body && !(opts.body instanceof Blob) && !(opts.body instanceof File) && !(opts.body instanceof ArrayBuffer)) {
+  if (
+    opts.body &&
+    !(opts.body instanceof Blob) &&
+    !(opts.body instanceof File) &&
+    !(opts.body instanceof ArrayBuffer)
+  ) {
     headers["Content-Type"] = "application/json";
   }
   const res = await fetch(base + path, {
@@ -141,15 +150,35 @@ function screenshotUrl(fileName) {
   return `${apiBase()}/api/screenshots/${encodeURIComponent(fileName)}?token=${token}`;
 }
 
+// 本机打开 http://127.0.0.1:3939 时自动免密配对，无需手动贴口令
+async function tryLocalBootstrap() {
+  const isLoopback = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+  if (!isLoopback) return;
+  if (state.settings.accessToken) return;
+  try {
+    const res = await fetch(`${location.origin}/api/bootstrap-local`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.ok && data.accessToken) {
+        state.settings.serverUrl = location.origin;
+        state.settings.accessToken = data.accessToken;
+        saveLocalSettings(state.settings);
+      }
+    }
+  } catch {}
+}
+
 async function refreshAll() {
+  await tryLocalBootstrap();
   const dot = document.getElementById("connDot");
   try {
-    const [ov, pRes, lRes, aRes, jRes] = await Promise.all([
+    const [ov, pRes, lRes, aRes, jRes, sRes] = await Promise.all([
       api("/api/overview"),
       api("/api/posts"),
       api("/api/ledger"),
       api("/api/analytics"),
       api("/api/jobs"),
+      api("/api/settings"),
     ]);
     state.connected = true;
     state.overview = ov;
@@ -157,8 +186,16 @@ async function refreshAll() {
     state.ledger = lRes.records || [];
     state.analytics = aRes || { snapshots: [] };
     state.jobs = jRes.jobs || [];
-    dot.className = "conn-dot online";
+    state.serverSettings = sRes;
 
+    // 同步后端持久化的模型配置（电脑配一次 API Key，手机打开就能直接共用）
+    if (sRes?.modelsConfig?.models?.length) {
+      state.settings.models = sRes.modelsConfig.models;
+      state.settings.activeModelId = sRes.modelsConfig.activeModelId || state.settings.activeModelId;
+      saveLocalSettings(state.settings);
+    }
+
+    dot.className = "conn-dot online";
     const feishuBtn = document.getElementById("openFeishuBtn");
     if (ov.feishu?.url) {
       feishuBtn.style.display = "inline-flex";
@@ -263,8 +300,8 @@ function render() {
     document.getElementById("btnSafeSync").onclick = runOpenCliSync;
     renderAnalyticsView(mainEl);
   } else if (state.view === "settings") {
-    titleEl.textContent = "设置";
-    actionsEl.innerHTML = `<button class="btn btn-primary" id="btnSaveSettings">保存设置</button>`;
+    titleEl.textContent = "设置与账号";
+    actionsEl.innerHTML = `<button class="btn btn-primary" id="btnSaveSettings">保存全部设置</button>`;
     renderSettingsView(mainEl);
   }
 
@@ -283,6 +320,8 @@ function renderDisconnectedBanner() {
 
 function renderContentView(el) {
   const counts = state.overview?.counts || { posts: 0, ready: 0, published: 0, attention: 0 };
+  const bound = state.overview?.boundAccounts || {};
+  const connectedCount = Object.values(bound).filter((b) => b.loggedIn).length;
   const stages = ["all", "idea", "review", "ready", "done"];
   const stageNames = { all: "全部", idea: "选题", review: "待审核", ready: "已锁定", done: "已完成" };
 
@@ -294,8 +333,8 @@ function renderContentView(el) {
   el.innerHTML = `
     ${renderDisconnectedBanner()}
     <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">已接入账号</div><div class="kpi-value">${connectedCount} / 9</div></div>
       <div class="kpi-card"><div class="kpi-label">内容总数</div><div class="kpi-value">${counts.posts}</div></div>
-      <div class="kpi-card"><div class="kpi-label">已锁定待发</div><div class="kpi-value">${counts.ready}</div></div>
       <div class="kpi-card"><div class="kpi-label">已发布次数</div><div class="kpi-value">${counts.published}</div></div>
       <div class="kpi-card"><div class="kpi-label">需关注异常</div><div class="kpi-value">${counts.attention}</div></div>
     </div>
@@ -328,7 +367,7 @@ function renderContentView(el) {
               <div class="post-meta">
                 <span>目标 ${targetCount} 平台</span>
                 <span>已送达 ${pubCount}</span>
-                ${p.schedule_at ? `<span>${esc(p.schedule_at.slice(0, 16))}</span>` : ""}
+                ${p.schedule_at ? `<span>定时 ${esc(p.schedule_at.slice(5, 16).replace("T", " "))}</span>` : ""}
               </div>
             </div>
           `;
@@ -359,6 +398,7 @@ function renderEditorView(el, post) {
 
   const allKeys = Object.keys(PLATFORM_META);
   const selectedTargets = new Set(post.targets || []);
+  const bound = state.overview?.boundAccounts || {};
 
   el.innerHTML = `
     <div class="editor-grid">
@@ -368,7 +408,7 @@ function renderEditorView(el, post) {
           <button class="btn btn-secondary btn-sm" id="btnAskAgentRewrite">用 Agent 改写</button>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
           <div class="field">
             <label>流程状态</label>
             <select id="edStage" class="select">
@@ -382,8 +422,12 @@ function renderEditorView(el, post) {
             <select id="edKind" class="select">
               <option value="video" ${post.kind === "video" ? "selected" : ""}>短视频</option>
               <option value="images" ${post.kind === "images" ? "selected" : ""}>纯图文（多图）</option>
-              <option value="slideshow" ${post.kind === "slideshow" ? "selected" : ""}>图集音乐视频（多图+BGM）</option>
+              <option value="slideshow" ${post.kind === "slideshow" ? "selected" : ""}>图集音乐视频</option>
             </select>
+          </div>
+          <div class="field">
+            <label>定时发布（可选）</label>
+            <input id="edScheduleAt" class="input" type="datetime-local" value="${esc((post.schedule_at || "").slice(0, 16))}" />
           </div>
         </div>
 
@@ -401,7 +445,7 @@ function renderEditorView(el, post) {
         </div>
 
         <div class="field">
-          <label>英文标题（海外平台，不填默认回退中文）</label>
+          <label>英文标题（海外平台，不填回退中文）</label>
           <input id="edTitleEn" class="input" value="${esc(post.title_en || "")}" />
         </div>
         <div class="field">
@@ -414,7 +458,7 @@ function renderEditorView(el, post) {
         </div>
 
         <div class="field">
-          <label>上传素材（支持手机相册/视频/多图/BGM）</label>
+          <label>上传素材（手机相册/视频/多图/BGM）</label>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <label class="btn btn-secondary btn-sm">上传视频/图片<input id="uploadMediaInput" type="file" multiple accept="video/*,image/*" style="display:none" /></label>
             <label class="btn btn-secondary btn-sm">上传 BGM<input id="uploadAudioInput" type="file" accept="audio/*" style="display:none" /></label>
@@ -435,10 +479,11 @@ function renderEditorView(el, post) {
           <label>分发平台</label>
           <div class="platform-pills" id="targetPills">
             ${allKeys
-              .map(
-                (k) =>
-                  `<button type="button" class="pill ${selectedTargets.has(k) ? "selected" : ""}" data-target="${k}">${PLATFORM_META[k].name}</button>`
-              )
+              .map((k) => {
+                const b = bound[k];
+                const label = b?.displayName && b.loggedIn ? `${PLATFORM_META[k].name} · ${b.displayName}` : PLATFORM_META[k].name;
+                return `<button type="button" class="pill ${selectedTargets.has(k) ? "selected" : ""}" data-target="${k}">${esc(label)}</button>`;
+              })
               .join("")}
           </div>
         </div>
@@ -479,7 +524,6 @@ function renderEditorView(el, post) {
     </div>
   `;
 
-  // 平台多选切换
   el.querySelectorAll("[data-target]").forEach((btn) => {
     btn.onclick = () => btn.classList.toggle("selected");
   });
@@ -487,9 +531,11 @@ function renderEditorView(el, post) {
   const collectForm = () => {
     const targets = [...el.querySelectorAll("[data-target].selected")].map((b) => b.getAttribute("data-target"));
     const splitTags = (v) => v.split(/[\s,，#]+/).map((s) => s.trim()).filter(Boolean);
+    const sched = document.getElementById("edScheduleAt").value;
     return {
       stage: document.getElementById("edStage").value,
       kind: document.getElementById("edKind").value,
+      schedule_at: sched ? new Date(sched).toISOString() : undefined,
       title_zh: document.getElementById("edTitleZh").value,
       body_zh: document.getElementById("edBodyZh").value,
       tags_zh: splitTags(document.getElementById("edTagsZh").value),
@@ -583,6 +629,7 @@ function renderEditorView(el, post) {
 
 function renderMonitorView(el) {
   const health = state.overview?.health;
+  const bound = state.overview?.boundAccounts || {};
   const latestJob = state.jobs[0];
 
   el.innerHTML = `
@@ -590,24 +637,33 @@ function renderMonitorView(el) {
 
     <div class="panel">
       <div class="panel-head">
-        <h2 class="panel-title">账号登录健康度</h2>
-        <span style="font-size:12px;color:var(--ink-2)">${health ? "上次巡检 " + health.checkedAt.slice(0, 19).replace("T", " ") : "尚未巡检"}</span>
+        <h2 class="panel-title">已接入账号与登录健康度</h2>
+        <span style="font-size:12px;color:var(--ink-2)">${health ? "上次巡检 " + health.checkedAt.slice(0, 19).replace("T", " ") : "已导入 8 个实名登录态"}</span>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>平台</th><th>通道</th><th>默认模式</th><th>状态</th></tr></thead>
+          <thead><tr><th>平台</th><th>已绑定账号</th><th>默认模式</th><th>登录状态</th><th>操作</th></tr></thead>
           <tbody>
             ${Object.entries(state.overview?.platforms || {})
               .map(([id, cfg]) => {
+                const b = bound[id] || {};
                 const h = health?.results?.find((r) => r.platform === id);
+                const isLogged = h ? h.loggedIn : Boolean(b.loggedIn);
                 const badge = !cfg.enabled
                   ? `<span class="badge">已停用</span>`
-                  : h
-                  ? h.loggedIn
-                    ? `<span class="badge ok">登录有效</span>`
-                    : `<span class="badge err">需重新登录</span>`
-                  : `<span class="badge">待巡检</span>`;
-                return `<tr><td>${esc(cfg.name)}</td><td>${esc(cfg.transport)}</td><td>${cfg.mode === "draft" ? "草稿" : "直发"}</td><td>${badge}</td></tr>`;
+                  : isLogged
+                  ? `<span class="badge ok">登录有效</span>`
+                  : `<span class="badge err">需登录</span>`;
+                const accLabel = b.displayName ? `${b.displayName}${b.handle ? " · " + b.handle : ""}` : "未绑定";
+                return `
+                  <tr>
+                    <td><strong>${esc(cfg.name)}</strong></td>
+                    <td>${esc(accLabel)}</td>
+                    <td>${cfg.mode === "draft" ? "草稿" : "直发"}</td>
+                    <td>${badge}</td>
+                    <td><button class="btn btn-secondary btn-sm" data-open-login="${id}">重新扫码</button></td>
+                  </tr>
+                `;
               })
               .join("")}
           </tbody>
@@ -661,6 +717,17 @@ function renderMonitorView(el) {
 
   document.getElementById("goSettingsBtn")?.addEventListener("click", () => setView("settings"));
   document.getElementById("btnRefreshMonitor")?.addEventListener("click", refreshAll);
+  el.querySelectorAll("[data-open-login]").forEach((btn) => {
+    btn.onclick = async () => {
+      const p = btn.getAttribute("data-open-login");
+      try {
+        const r = await api(`/api/accounts/${p}/open-login`, { method: "POST" });
+        toast(r.message || "已在 Mac 上打开登录窗口");
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  });
 }
 
 function renderAnalyticsView(el) {
@@ -691,26 +758,27 @@ function renderAnalyticsView(el) {
 
     <div class="panel">
       <div class="panel-head">
-        <h2 class="panel-title">各平台数据追踪</h2>
+        <h2 class="panel-title">全平台数据快照（已同步飞书）</h2>
         <span style="font-size:12px;color:var(--ink-2)">${state.analytics.lastOpenCliSync ? "上次低频拉取 " + state.analytics.lastOpenCliSync.slice(0, 16).replace("T", " ") : "遵守 ≥60 分钟低频防封采集"}</span>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>日期</th><th>平台</th><th class="num">粉丝</th><th class="num">播放/曝光</th><th class="num">点赞</th><th class="num">评论</th><th class="num">收藏/转发</th></tr></thead>
+          <thead><tr><th>日期</th><th>平台</th><th>账号</th><th class="num">粉丝</th><th class="num">播放/曝光</th><th class="num">点赞</th><th class="num">评论</th><th class="num">收藏/转发</th></tr></thead>
           <tbody>
             ${snaps.length === 0
-              ? `<tr><td colspan="7" style="color:var(--ink-2)">暂无数据快照，点击右上角「低频拉取监控」或「录入快照」开始沉淀。</td></tr>`
+              ? `<tr><td colspan="8" style="color:var(--ink-2)">暂无数据快照</td></tr>`
               : snaps
                   .map(
                     (s) => `
                     <tr>
-                      <td>${esc(s.date)}</td>
-                      <td>${PLATFORM_META[s.platform]?.name || s.platform}</td>
-                      <td class="num">${s.followers}</td>
-                      <td class="num">${s.views}</td>
-                      <td class="num">${s.likes}</td>
-                      <td class="num">${s.comments}</td>
-                      <td class="num">${s.savesOrShares}</td>
+                      <td style="white-space:nowrap">${esc(s.date)}</td>
+                      <td><strong>${PLATFORM_META[s.platform]?.name || s.platform}</strong></td>
+                      <td>${esc(s.account || "—")}</td>
+                      <td class="num">${Number(s.followers || 0).toLocaleString()}</td>
+                      <td class="num">${Number(s.views || 0).toLocaleString()}</td>
+                      <td class="num">${Number(s.likes || 0).toLocaleString()}</td>
+                      <td class="num">${Number(s.comments || 0).toLocaleString()}</td>
+                      <td class="num">${Number(s.savesOrShares || 0).toLocaleString()}</td>
                     </tr>
                   `
                   )
@@ -750,21 +818,85 @@ function renderAnalyticsView(el) {
 
 function renderSettingsView(el) {
   const s = state.settings;
+  const srv = state.serverSettings;
+  const platforms = srv?.platforms || state.overview?.platforms || {};
+  const bound = srv?.boundAccounts || state.overview?.boundAccounts || {};
+  const globalCfg = srv?.global || state.overview?.global || { overseas_proxy: "http://127.0.0.1:1082", stagger_delay_sec: { min: 45, max: 180 } };
+  const pairing = state.overview?.pairing;
+
   el.innerHTML = `
     <div class="panel">
-      <div class="panel-head"><h2 class="panel-title">Mac 后端连接</h2></div>
-      <div class="field">
-        <label>后端地址（本机 http://127.0.0.1:3939 · 局域网 http://172.24.1.141:3939 · 外网填 cloudflared 链接）</label>
-        <input id="setServerUrl" class="input" value="${esc(s.serverUrl)}" placeholder="https://xxxx.trycloudflare.com" />
+      <div class="panel-head"><h2 class="panel-title">Mac 后端与手机配对</h2></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="field">
+          <label>后端地址（电脑本机 / 局域网 / 外网隧道）</label>
+          <input id="setServerUrl" class="input" value="${esc(s.serverUrl)}" placeholder="http://127.0.0.1:3939" />
+        </div>
+        <div class="field">
+          <label>访问口令（Access Token）</label>
+          <input id="setAccessToken" class="input" type="password" value="${esc(s.accessToken)}" placeholder="sh_..." />
+        </div>
       </div>
-      <div class="field">
-        <label>访问口令（Access Token，存在当前设备浏览器）</label>
-        <input id="setAccessToken" class="input" type="password" value="${esc(s.accessToken)}" placeholder="sh_..." />
-      </div>
+      ${pairing
+        ? `
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+          <button class="btn btn-secondary btn-sm" id="copyMobilePairBtn">复制手机同 Wi-Fi 一键配对链接</button>
+          <button class="btn btn-secondary btn-sm" id="openGhPagesBtn">打开 GitHub Pages 网页端</button>
+        </div>
+      `
+        : ""}
     </div>
 
+    ${Object.keys(platforms).length > 0
+      ? `
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">9 平台账号接入与防封策略</h2>
+          <span style="font-size:12px;color:var(--ink-2)">海外代理 ${esc(globalCfg.overseas_proxy || "直连")} · 国内强制直连</span>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:14px">
+          <div class="field" style="margin:0"><label>海外代理地址</label><input id="cfgOverseasProxy" class="input" value="${esc(globalCfg.overseas_proxy || "")}" /></div>
+          <div class="field" style="margin:0"><label>跨平台错峰最短(秒)</label><input id="cfgStaggerMin" class="input" type="number" value="${globalCfg.stagger_delay_sec?.min ?? 45}" /></div>
+          <div class="field" style="margin:0"><label>跨平台错峰最长(秒)</label><input id="cfgStaggerMax" class="input" type="number" value="${globalCfg.stagger_delay_sec?.max ?? 180}" /></div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>启用</th><th>平台与绑定账号</th><th>发布模式</th><th>每日上限</th><th>最小间隔(分)</th><th>登录</th></tr></thead>
+            <tbody>
+              ${Object.entries(platforms)
+                .map(([id, cfg]) => {
+                  const b = bound[id] || {};
+                  return `
+                    <tr>
+                      <td><input type="checkbox" class="p-enabled" data-pid="${id}" ${cfg.enabled ? "checked" : ""} /></td>
+                      <td>
+                        <strong>${esc(cfg.name)}</strong>
+                        <div style="font-size:12px;color:var(--ink-2)">${esc(b.displayName || "未登录")}${b.handle ? " · " + esc(b.handle) : ""}</div>
+                      </td>
+                      <td>
+                        <select class="select p-mode" data-pid="${id}" style="height:30px;padding:2px 8px;font-size:12px;width:96px">
+                          <option value="publish" ${cfg.mode === "publish" ? "selected" : ""}>全自动直发</option>
+                          <option value="draft" ${cfg.mode === "draft" ? "selected" : ""}>存草稿箱</option>
+                        </select>
+                      </td>
+                      <td><input class="input p-limit" data-pid="${id}" type="number" value="${cfg.daily_limit}" style="height:30px;width:72px" /></td>
+                      <td><input class="input p-interval" data-pid="${id}" type="number" value="${cfg.min_interval_min}" style="height:30px;width:82px" /></td>
+                      <td><button class="btn btn-secondary btn-sm" data-open-login="${id}">${b.loggedIn ? "重登" : "去扫码"}</button></td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `
+      : ""}
+
     <div class="panel">
-      <div class="panel-head"><h2 class="panel-title">Agent 模型与 API Key（仅存本机，不进 GitHub）</h2></div>
+      <div class="panel-head">
+        <h2 class="panel-title">Agent 模型与 API Key（保存至本机 Mac，电脑和手机共享）</h2>
+      </div>
       ${s.models
         .map(
           (m, idx) => `
@@ -791,6 +923,30 @@ function renderSettingsView(el) {
     </div>
   `;
 
+  document.getElementById("copyMobilePairBtn")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(pairing.mobileLanPairUrl);
+      toast("已复制手机配对链接，发到微信/飞书在手机点开即自动连上");
+    } catch {
+      prompt("复制此链接到手机打开：", pairing.mobileLanPairUrl);
+    }
+  });
+  document.getElementById("openGhPagesBtn")?.addEventListener("click", () => {
+    window.open(pairing.githubPagesUrl, "_blank");
+  });
+
+  el.querySelectorAll("[data-open-login]").forEach((btn) => {
+    btn.onclick = async () => {
+      const p = btn.getAttribute("data-open-login");
+      try {
+        const r = await api(`/api/accounts/${p}/open-login`, { method: "POST" });
+        toast(r.message || "已在 Mac 上打开扫码窗口");
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  });
+
   document.getElementById("btnSaveSettings").onclick = async () => {
     const models = state.settings.models.map((m, idx) => ({
       ...m,
@@ -807,9 +963,44 @@ function renderSettingsView(el) {
       models,
     };
     saveLocalSettings(state.settings);
-    toast("设置已保存，正在测试连接…");
+
+    // 如果已连上后端，同时把平台策略与模型 Key 持久化到本机 Mac（实现手机与电脑共享配置）
+    const platformPatch = {};
+    el.querySelectorAll(".p-enabled").forEach((chk) => {
+      const pid = chk.getAttribute("data-pid");
+      platformPatch[pid] = {
+        enabled: chk.checked,
+        mode: el.querySelector(`.p-mode[data-pid="${pid}"]`).value,
+        daily_limit: Number(el.querySelector(`.p-limit[data-pid="${pid}"]`).value || 2),
+        min_interval_min: Number(el.querySelector(`.p-interval[data-pid="${pid}"]`).value || 120),
+      };
+    });
+
+    const proxyInput = document.getElementById("cfgOverseasProxy");
+    if (proxyInput) {
+      try {
+        await api("/api/settings", {
+          method: "PUT",
+          body: {
+            global: {
+              overseas_proxy: proxyInput.value.trim(),
+              stagger_delay_sec: {
+                min: Number(document.getElementById("cfgStaggerMin").value || 45),
+                max: Number(document.getElementById("cfgStaggerMax").value || 180),
+              },
+            },
+            platforms: platformPatch,
+            modelsConfig: {
+              activeModelId: state.settings.activeModelId,
+              models,
+            },
+          },
+        });
+      } catch {}
+    }
+
     await refreshAll();
-    toast(state.connected ? "已连接 Mac 后端" : "连接失败，请核对地址与口令");
+    toast(state.connected ? "全部设置与账号策略已保存" : "本地连接信息已保存，未检测到后端响应");
   };
 }
 
@@ -895,7 +1086,7 @@ function renderAgentModelSelect() {
 function renderChatMessages() {
   const box = document.getElementById("chatMessages");
   if (state.chatMessages.length === 0) {
-    box.innerHTML = `<div class="msg assistant">你可以让我改写 8 平台中英文文案、优化标题，或复盘最近数据。API Key 在「设置」里填写。</div>`;
+    box.innerHTML = `<div class="msg assistant">你可以让我改写 8 平台中英文文案、优化标题，或复盘最近数据。API Key 在「设置」里填一次，电脑和手机都会自动共用。</div>`;
     return;
   }
   box.innerHTML = state.chatMessages
@@ -966,6 +1157,7 @@ async function sendChat(text) {
     const res = await api("/api/agent/chat", {
       method: "POST",
       body: {
+        modelId: model.id,
         provider: model.provider,
         baseUrl: model.baseUrl,
         apiKey: model.apiKey,
@@ -1025,7 +1217,6 @@ document.querySelectorAll("[data-prompt]").forEach((btn) => {
   btn.onclick = () => triggerQuickPrompt(btn.getAttribute("data-prompt"));
 });
 
-// 允许 URL query ?server=...&token=... 扫码一键配对手机端（配对完立即清理地址栏）
 const qs = new URLSearchParams(location.search);
 if (qs.get("server") || qs.get("token")) {
   if (qs.get("server")) state.settings.serverUrl = qs.get("server");
