@@ -1,16 +1,25 @@
-const STORAGE_KEY = "social_hub_studio_v1";
+const STORAGE_KEY = "social_hub_studio_v2";
 
 const PLATFORM_META = {
-  xiaohongshu: { name: "小红书", region: "国内" },
-  douyin: { name: "抖音", region: "国内" },
-  wechat_channels: { name: "视频号", region: "国内" },
-  bilibili: { name: "B站", region: "国内" },
-  wechat_mp: { name: "公众号", region: "国内" },
-  youtube: { name: "YouTube", region: "海外" },
-  instagram: { name: "Instagram", region: "海外" },
-  tiktok: { name: "TikTok", region: "海外" },
-  x: { name: "X", region: "海外" },
+  xiaohongshu: { name: "小红书", region: "国内", defaultRatio: "3:4" },
+  douyin: { name: "抖音", region: "国内", defaultRatio: "9:16" },
+  wechat_channels: { name: "视频号", region: "国内", defaultRatio: "9:16" },
+  bilibili: { name: "B站", region: "国内", defaultRatio: "16:9" },
+  wechat_mp: { name: "公众号", region: "国内", defaultRatio: "2.35:1" },
+  youtube: { name: "YouTube", region: "海外", defaultRatio: "16:9" },
+  instagram: { name: "Instagram", region: "海外", defaultRatio: "4:5" },
+  tiktok: { name: "TikTok", region: "海外", defaultRatio: "9:16" },
+  x: { name: "X", region: "海外", defaultRatio: "16:9" },
 };
+
+const COVER_PRESETS = [
+  { id: "3:4", label: "3:4 竖版封面", ratio: 3 / 4, platforms: "小红书主图 / 封面" },
+  { id: "9:16", label: "9:16 全屏竖版", ratio: 9 / 16, platforms: "抖音 / 视频号 / TikTok / Shorts" },
+  { id: "16:9", label: "16:9 横版宽屏", ratio: 16 / 9, platforms: "B站 / YouTube / X" },
+  { id: "4:5", label: "4:5 信息流竖图", ratio: 4 / 5, platforms: "Instagram 帖子" },
+  { id: "2.35:1", label: "2.35:1 头条宽封", ratio: 2.35, platforms: "微信公众号首图" },
+  { id: "1:1", label: "1:1 方形", ratio: 1, platforms: "通用正方形" },
+];
 
 const STAGE_LABEL = {
   idea: "选题",
@@ -22,8 +31,7 @@ const STAGE_LABEL = {
 
 const KIND_LABEL = {
   video: "短视频",
-  images: "纯图文",
-  slideshow: "图集音乐视频",
+  images: "图文",
 };
 
 const STATUS_BADGE = {
@@ -38,11 +46,13 @@ const STATUS_BADGE = {
 };
 
 const DEFAULT_MODELS = [
-  { id: "deepseek", label: "DeepSeek Chat", provider: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", apiKey: "" },
-  { id: "openai", label: "OpenAI GPT-4o", provider: "openai-compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-4o", apiKey: "" },
-  { id: "claude", label: "Anthropic Claude", provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-sonnet-4-20250514", apiKey: "" },
-  { id: "gemini", label: "Google Gemini", provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-2.5-pro", apiKey: "" },
-  { id: "custom", label: "自定义兼容接口", provider: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", model: "openai/gpt-4o-mini", apiKey: "" },
+  { id: "openai", label: "OpenAI GPT-5.4 / 6.x", provider: "openai-compatible", baseUrl: "https://api.openai.com/v1", model: "gpt-5.4", apiKey: "", useProxy: true },
+  { id: "claude", label: "Claude Sonnet 5.6", provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-sonnet-5-6", apiKey: "", useProxy: true },
+  { id: "claude-opus", label: "Claude Opus 5.6", provider: "anthropic", baseUrl: "https://api.anthropic.com", model: "claude-opus-5-6", apiKey: "", useProxy: true },
+  { id: "gemini", label: "Gemini 3 / 4", provider: "gemini", baseUrl: "https://generativelanguage.googleapis.com", model: "gemini-3-pro", apiKey: "", useProxy: true },
+  { id: "deepseek", label: "DeepSeek V4 Pro", provider: "openai-compatible", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-v4-pro", apiKey: "", useProxy: false },
+  { id: "openrouter", label: "OpenRouter / 聚合中转", provider: "openai-compatible", baseUrl: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-4.6", apiKey: "", useProxy: true },
+  { id: "custom", label: "自定义中转站 (OpenAI 兼容)", provider: "openai-compatible", baseUrl: "https://your-relay.example.com/v1", model: "gpt-5.4", apiKey: "", useProxy: false },
 ];
 
 function loadLocalSettings() {
@@ -53,7 +63,7 @@ function loadLocalSettings() {
   const fallback = {
     serverUrl: isLocalHost ? location.origin : "",
     accessToken: "",
-    activeModelId: "deepseek",
+    activeModelId: "openai",
     models: DEFAULT_MODELS,
   };
   try {
@@ -77,11 +87,13 @@ const state = {
   settings: loadLocalSettings(),
   serverSettings: null,
   connected: false,
-  view: "content",
+  view: "content", // content | editor | monitor | analytics | settings
+  editorTab: "compose", // compose | cover
   stageFilter: "all",
   overview: null,
   posts: [],
   activePostId: null,
+  activeOverridePlatform: null, // 点击某个平台预览时展开单平台专属覆写
   previews: [],
   ledger: [],
   jobs: [],
@@ -90,6 +102,14 @@ const state = {
   chatMessages: [],
   chatSending: false,
   checkingHealth: false,
+  // 封面可视化裁切器状态
+  cropPreset: "3:4",
+  cropSource: "",
+  cropRect: { x: 0.1, y: 0.1, w: 0.6, h: 0.8 },
+  cropImgNatural: { w: 1, h: 1 },
+  cropCacheBust: Date.now(),
+  // 远端拉取的模型下拉候选缓存（按 model index）
+  fetchedModelOptions: {},
 };
 
 function toast(msg) {
@@ -97,7 +117,7 @@ function toast(msg) {
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  toast._t = setTimeout(() => el.classList.remove("show"), 3000);
 }
 
 function esc(str) {
@@ -142,7 +162,7 @@ async function api(path, opts = {}) {
 
 function mediaUrl(postId, relPath) {
   const token = encodeURIComponent(state.settings.accessToken || "");
-  return `${apiBase()}/api/media/${encodeURIComponent(postId)}/${relPath}?token=${token}`;
+  return `${apiBase()}/api/media/${encodeURIComponent(postId)}/${relPath}?token=${token}&v=${state.cropCacheBust}`;
 }
 
 function screenshotUrl(fileName) {
@@ -150,7 +170,6 @@ function screenshotUrl(fileName) {
   return `${apiBase()}/api/screenshots/${encodeURIComponent(fileName)}?token=${token}`;
 }
 
-// 本机打开 http://127.0.0.1:3939 时自动免密配对，无需手动贴口令
 async function tryLocalBootstrap() {
   const isLoopback = location.hostname === "127.0.0.1" || location.hostname === "localhost";
   if (!isLoopback) return;
@@ -188,7 +207,6 @@ async function refreshAll() {
     state.jobs = jRes.jobs || [];
     state.serverSettings = sRes;
 
-    // 同步后端持久化的模型配置（电脑配一次 API Key，手机打开就能直接共用）
     if (sRes?.modelsConfig?.models?.length) {
       state.settings.models = sRes.modelsConfig.models;
       state.settings.activeModelId = sRes.modelsConfig.activeModelId || state.settings.activeModelId;
@@ -224,6 +242,8 @@ function getActivePost() {
 async function openEditor(postId) {
   state.activePostId = postId;
   state.view = "editor";
+  state.editorTab = "compose";
+  state.activeOverridePlatform = null;
   await loadPreviews(postId);
   render();
 }
@@ -243,7 +263,7 @@ async function createNewPost() {
       method: "POST",
       body: {
         stage: "idea",
-        kind: "video",
+        kind: "images",
         title_zh: "新内容选题",
         body_zh: "",
         tags_zh: [],
@@ -257,7 +277,7 @@ async function createNewPost() {
   }
 }
 
-/* ==================== Render Views ==================== */
+/* ==================== Render Shell ==================== */
 function render() {
   const titleEl = document.getElementById("pageTitle");
   const actionsEl = document.getElementById("topbarActions");
@@ -318,6 +338,7 @@ function renderDisconnectedBanner() {
   `;
 }
 
+/* ==================== 1. 内容列表 ==================== */
 function renderContentView(el) {
   const counts = state.overview?.counts || { posts: 0, ready: 0, published: 0, attention: 0 };
   const bound = state.overview?.boundAccounts || {};
@@ -348,7 +369,7 @@ function renderContentView(el) {
         .join("")}
     </div>
 
-    <div class="post-grid" id="postGrid">
+    <div class="post-grid">
       <button class="post-card post-card-new" id="cardNewPost">
         <span class="plus">+</span>
         <span>新建内容</span>
@@ -357,17 +378,18 @@ function renderContentView(el) {
         .map((p) => {
           const pubCount = (p.ledger || []).filter((r) => r.status === "published" || r.status === "draft_saved").length;
           const targetCount = (p.targets || []).length;
+          const cropCount = Object.keys(p.cover_crops || {}).length;
           return `
             <div class="post-card" data-post-id="${esc(p.id)}">
               <div class="post-card-top">
                 <span class="badge">${STAGE_LABEL[p.stage || "idea"]}</span>
-                <span class="badge">${KIND_LABEL[p.kind] || p.kind}</span>
+                <span class="badge">${KIND_LABEL[p.kind] || "短视频"}</span>
               </div>
               <h3 class="post-title">${esc(p.title_zh || p.id)}</h3>
               <div class="post-meta">
                 <span>目标 ${targetCount} 平台</span>
                 <span>已送达 ${pubCount}</span>
-                ${p.schedule_at ? `<span>定时 ${esc(p.schedule_at.slice(5, 16).replace("T", " "))}</span>` : ""}
+                ${cropCount > 0 ? `<span>已裁切 ${cropCount} 版封面</span>` : ""}
               </div>
             </div>
           `;
@@ -389,6 +411,7 @@ function renderContentView(el) {
   });
 }
 
+/* ==================== 2. 内容编辑 + 素材拖拽排序/删除 + 可视化封面裁切工作台 ==================== */
 function renderEditorView(el, post) {
   if (!post) {
     el.innerHTML = `<div class="panel">未找到该内容。<button class="btn btn-secondary btn-sm" id="backEmpty">返回列表</button></div>`;
@@ -396,16 +419,42 @@ function renderEditorView(el, post) {
     return;
   }
 
+  const cropCount = Object.keys(post.cover_crops || {}).length;
+  el.innerHTML = `
+    <div class="filter-bar">
+      <button class="tab-btn ${state.editorTab === "compose" ? "active" : ""}" data-edtab="compose">素材与文案</button>
+      <button class="tab-btn ${state.editorTab === "cover" ? "active" : ""}" data-edtab="cover">封面可视化裁切 ${cropCount > 0 ? `(${cropCount})` : ""}</button>
+    </div>
+    <div id="editorBody"></div>
+  `;
+
+  el.querySelectorAll("[data-edtab]").forEach((btn) => {
+    btn.onclick = () => {
+      state.editorTab = btn.getAttribute("data-edtab");
+      render();
+    };
+  });
+
+  const bodyEl = document.getElementById("editorBody");
+  if (state.editorTab === "cover") {
+    renderCoverStudio(bodyEl, post);
+  } else {
+    renderComposeStudio(bodyEl, post);
+  }
+}
+
+function renderComposeStudio(el, post) {
   const allKeys = Object.keys(PLATFORM_META);
   const selectedTargets = new Set(post.targets || []);
   const bound = state.overview?.boundAccounts || {};
+  const images = post.images || [];
 
   el.innerHTML = `
     <div class="editor-grid">
       <div class="panel">
         <div class="panel-head">
-          <h2 class="panel-title">母版内容与素材</h2>
-          <button class="btn btn-secondary btn-sm" id="btnAskAgentRewrite">用 Agent 改写</button>
+          <h2 class="panel-title">素材与母版文案</h2>
+          <button class="btn btn-secondary btn-sm" id="btnAskAgentRewrite">Agent 改写</button>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
@@ -421,14 +470,81 @@ function renderEditorView(el, post) {
             <label>内容形态</label>
             <select id="edKind" class="select">
               <option value="video" ${post.kind === "video" ? "selected" : ""}>短视频</option>
-              <option value="images" ${post.kind === "images" ? "selected" : ""}>纯图文（多图）</option>
-              <option value="slideshow" ${post.kind === "slideshow" ? "selected" : ""}>图集音乐视频</option>
+              <option value="images" ${post.kind === "images" ? "selected" : ""}>图文（多图）</option>
             </select>
           </div>
           <div class="field">
             <label>定时发布（可选）</label>
             <input id="edScheduleAt" class="input" type="datetime-local" value="${esc((post.schedule_at || "").slice(0, 16))}" />
           </div>
+        </div>
+
+        <!-- 素材管理区：上传 + 拖拽交换位置 + 左右移位 + 设为封面 + 删除 -->
+        <div class="field">
+          <label>素材管理（拖拽卡片可直接交换顺序，支持删除与指定封面底图）</label>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            <label class="btn btn-secondary btn-sm">上传视频 / 多图<input id="uploadMediaInput" type="file" multiple accept="video/*,image/*" style="display:none" /></label>
+            <label class="btn btn-secondary btn-sm">单独上传封面底图<input id="uploadCoverInput" type="file" accept="image/*" style="display:none" /></label>
+            ${post.video ? `<button class="btn btn-secondary btn-sm" id="btnExtractFrame">从视频截封面帧</button>` : ""}
+            ${post.cover || images.length > 0 ? `<button class="btn btn-secondary btn-sm" id="btnJumpCoverTab">去裁切各平台封面</button>` : ""}
+          </div>
+
+          ${post.video
+            ? `
+            <div class="media-manager-grid" style="grid-template-columns:minmax(180px,240px)">
+              <div class="media-card">
+                <div class="media-card-thumb" style="aspect-ratio:16/9">
+                  <video src="${mediaUrl(post.id, post.video)}" muted playsinline controls></video>
+                  <span class="media-idx">视频</span>
+                </div>
+                <div class="media-card-bar">
+                  <span style="font-size:11px;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(post.video.split("/").pop())}</span>
+                  <button type="button" class="icon-mini del" data-del-video="1">删</button>
+                </div>
+              </div>
+            </div>
+          `
+            : ""}
+
+          ${images.length > 0
+            ? `
+            <div class="media-manager-grid" id="mediaSortableGrid">
+              ${images
+                .map((img, idx) => {
+                  const isCover = post.cover === img;
+                  return `
+                    <div class="media-card ${isCover ? "is-cover" : ""}" draggable="true" data-img-idx="${idx}" data-img-path="${esc(img)}">
+                      <div class="media-card-thumb">
+                        <img src="${mediaUrl(post.id, img)}" alt="图 ${idx + 1}" />
+                        <span class="media-idx">${idx + 1}</span>
+                        ${isCover ? `<span class="media-cover-tag">封面</span>` : ""}
+                      </div>
+                      <div class="media-card-bar">
+                        <div style="display:flex;gap:3px">
+                          <button type="button" class="icon-mini" data-move-left="${idx}" ${idx === 0 ? "disabled" : ""} title="前移">←</button>
+                          <button type="button" class="icon-mini" data-move-right="${idx}" ${idx === images.length - 1 ? "disabled" : ""} title="后移">→</button>
+                          <button type="button" class="icon-mini" data-set-cover="${esc(img)}" title="设为封面底图">封</button>
+                        </div>
+                        <button type="button" class="icon-mini del" data-del-img="${esc(img)}" title="删除">删</button>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          `
+            : ""}
+
+          ${post.cover && !images.includes(post.cover)
+            ? `
+            <div style="display:flex;align-items:center;gap:10px;margin-top:8px;padding:8px;border:1px solid var(--border);border-radius:8px">
+              <img src="${mediaUrl(post.id, post.cover)}" style="width:44px;height:44px;object-fit:cover;border-radius:6px" />
+              <span style="font-size:12px;color:var(--ink-2);flex:1">当前独立封面底图：${esc(post.cover.split("/").pop())}</span>
+              <button type="button" class="btn btn-secondary btn-xs" id="btnCropStandaloneCover">裁切</button>
+              <button type="button" class="icon-mini del" data-del-cover="1">删</button>
+            </div>
+          `
+            : ""}
         </div>
 
         <div class="field">
@@ -458,26 +574,8 @@ function renderEditorView(el, post) {
         </div>
 
         <div class="field">
-          <label>上传素材（手机相册/视频/多图/BGM）</label>
-          <div style="display:flex;gap:8px;flex-wrap:wrap">
-            <label class="btn btn-secondary btn-sm">上传视频/图片<input id="uploadMediaInput" type="file" multiple accept="video/*,image/*" style="display:none" /></label>
-            <label class="btn btn-secondary btn-sm">上传 BGM<input id="uploadAudioInput" type="file" accept="audio/*" style="display:none" /></label>
-            <label class="btn btn-secondary btn-sm">上传封面<input id="uploadCoverInput" type="file" accept="image/*" style="display:none" /></label>
-            ${post.kind === "slideshow" ? `<button class="btn btn-secondary btn-sm" id="btnRenderSlideshow">合成音乐视频预览</button>` : ""}
-          </div>
-          <div class="media-strip">
-            ${(post.images || [])
-              .map((img) => `<img class="media-thumb" src="${mediaUrl(post.id, img)}" alt="图" />`)
-              .join("")}
-            ${post.video ? `<video class="media-thumb" src="${mediaUrl(post.id, post.video)}" muted playsinline controls></video>` : ""}
-            ${post.hasSlideshowPreview ? `<video class="media-thumb" src="${mediaUrl(post.id, "rendered/_slideshow_master.mp4")}" playsinline controls></video>` : ""}
-          </div>
-          ${post.audio ? `<div style="font-size:12px;color:var(--ink-2);margin-top:6px">BGM: ${esc(post.audio)}</div>` : ""}
-        </div>
-
-        <div class="field">
           <label>分发平台</label>
-          <div class="platform-pills" id="targetPills">
+          <div class="platform-pills">
             ${allKeys
               .map((k) => {
                 const b = bound[k];
@@ -488,7 +586,7 @@ function renderEditorView(el, post) {
           </div>
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:16px;flex-wrap:wrap;gap:8px">
           <button class="btn btn-ghost btn-sm" id="btnDeletePost" style="color:var(--err)">删除此选题</button>
           <div style="display:flex;gap:8px">
             <button class="btn btn-secondary btn-sm" id="btnDryRun">预演校验</button>
@@ -497,35 +595,241 @@ function renderEditorView(el, post) {
         </div>
       </div>
 
+      <!-- 右侧：发前各平台实时预览（含真实比例封面缩略 + 点击展开单平台独立覆写） -->
       <div class="panel preview-sticky">
         <div class="panel-head">
-          <h2 class="panel-title">各平台发前预览</h2>
+          <h2 class="panel-title">各平台发前预览与微调</h2>
           <button class="btn btn-ghost btn-sm" id="btnRefreshPreview">刷新</button>
         </div>
         <div class="preview-list">
           ${state.previews.length === 0
-            ? `<div style="color:var(--ink-2);font-size:13px">保存后在此查看各平台截断与标签预览。</div>`
+            ? `<div style="color:var(--ink-2);font-size:13px">保存后在此查看各平台截断、标签与封面比例预览。</div>`
             : state.previews
-                .map(
-                  (pv) => `
-                  <div class="preview-row">
+                .map((pv) => {
+                  const isEditingOv = state.activeOverridePlatform === pv.platform;
+                  const ov = post.overrides?.[pv.platform] || {};
+                  const presetObj = COVER_PRESETS.find((c) => c.id === pv.coverPreset) || COVER_PRESETS[0];
+                  return `
+                  <div class="preview-row ${isEditingOv ? "active-override" : ""}">
                     <div class="preview-row-head">
                       <strong>${PLATFORM_META[pv.platform]?.name || pv.platform}</strong>
-                      <span class="badge">${pv.kind === "video" ? "视频" : "图文"} · ${pv.mode === "draft" ? "草稿" : "直发"}</span>
+                      <div style="display:flex;gap:6px;align-items:center">
+                        <span class="badge ${pv.hasCustomCrop ? "ok" : ""}">${pv.coverPreset}${pv.hasCustomCrop ? " 已裁切" : ""}</span>
+                        <span class="badge">${pv.mode === "draft" ? "草稿" : "直发"}</span>
+                        <button type="button" class="btn btn-secondary btn-xs" data-toggle-ov="${pv.platform}">${isEditingOv ? "收起" : "微调"}</button>
+                      </div>
                     </div>
-                    <div class="preview-title">${esc(pv.title)}</div>
-                    <div class="preview-body">${esc(pv.fullText || "（无正文）")}</div>
+                    <div class="preview-row-body">
+                      <div class="preview-cover-box" style="aspect-ratio:${presetObj.ratio}">
+                        ${pv.coverPreviewRel ? `<img src="${mediaUrl(post.id, pv.coverPreviewRel)}" alt="封面" />` : `<span style="font-size:10px;color:var(--ink-3)">无封面</span>`}
+                      </div>
+                      <div style="min-width:0">
+                        <div class="preview-title">${esc(pv.title)}</div>
+                        <div class="preview-body">${esc(pv.fullText || "（无正文）")}</div>
+                      </div>
+                    </div>
+                    ${isEditingOv
+                      ? `
+                      <div style="border-top:1px solid var(--border);padding-top:10px;margin-top:4px;display:flex;flex-direction:column;gap:8px">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                          <div class="field" style="margin:0"><label>专属发布模式</label>
+                            <select class="select ov-mode" data-ovp="${pv.platform}" style="height:30px;padding:2px 8px;font-size:12px">
+                              <option value="">跟随全局默认</option>
+                              <option value="publish" ${ov.mode === "publish" ? "selected" : ""}>全自动直发</option>
+                              <option value="draft" ${ov.mode === "draft" ? "selected" : ""}>存草稿箱</option>
+                            </select>
+                          </div>
+                          <div class="field" style="margin:0"><label>封面比例</label>
+                            <select class="select ov-preset" data-ovp="${pv.platform}" style="height:30px;padding:2px 8px;font-size:12px">
+                              ${COVER_PRESETS.map((cp) => `<option value="${cp.id}" ${(ov.cover_preset || pv.coverPreset) === cp.id ? "selected" : ""}>${cp.id}</option>`).join("")}
+                            </select>
+                          </div>
+                        </div>
+                        <div class="field" style="margin:0"><label>该平台专属标题（留空用母版）</label><input class="input ov-title" data-ovp="${pv.platform}" value="${esc(ov.title || "")}" style="height:32px;font-size:13px" /></div>
+                        <div class="field" style="margin:0"><label>该平台专属正文（留空用母版）</label><textarea class="textarea ov-body" data-ovp="${pv.platform}" style="min-height:64px;font-size:13px">${esc(ov.body || "")}</textarea></div>
+                        <div style="display:flex;justify-content:space-between">
+                          <button type="button" class="btn btn-secondary btn-xs" data-jump-crop="${ov.cover_preset || pv.coverPreset}">去裁切 ${ov.cover_preset || pv.coverPreset} 封面</button>
+                          <button type="button" class="btn btn-primary btn-xs" data-save-ov="${pv.platform}">保存该平台微调</button>
+                        </div>
+                      </div>
+                    `
+                      : ""}
                   </div>
-                `
-                )
+                `;
+                })
                 .join("")}
         </div>
       </div>
     </div>
   `;
 
+  // 平台目标勾选
   el.querySelectorAll("[data-target]").forEach((btn) => {
     btn.onclick = () => btn.classList.toggle("selected");
+  });
+
+  // 单平台微调展开/保存
+  el.querySelectorAll("[data-toggle-ov]").forEach((btn) => {
+    btn.onclick = () => {
+      const p = btn.getAttribute("data-toggle-ov");
+      state.activeOverridePlatform = state.activeOverridePlatform === p ? null : p;
+      render();
+    };
+  });
+  el.querySelectorAll("[data-jump-crop]").forEach((btn) => {
+    btn.onclick = () => {
+      state.cropPreset = btn.getAttribute("data-jump-crop");
+      state.editorTab = "cover";
+      render();
+    };
+  });
+  el.querySelectorAll("[data-save-ov]").forEach((btn) => {
+    btn.onclick = async () => {
+      const p = btn.getAttribute("data-save-ov");
+      const nextOverrides = { ...(post.overrides || {}) };
+      const modeVal = el.querySelector(`.ov-mode[data-ovp="${p}"]`).value;
+      const presetVal = el.querySelector(`.ov-preset[data-ovp="${p}"]`).value;
+      const titleVal = el.querySelector(`.ov-title[data-ovp="${p}"]`).value.trim();
+      const bodyVal = el.querySelector(`.ov-body[data-ovp="${p}"]`).value.trim();
+      nextOverrides[p] = {
+        ...(nextOverrides[p] || {}),
+        mode: modeVal || undefined,
+        cover_preset: presetVal || undefined,
+        title: titleVal || undefined,
+        body: bodyVal || undefined,
+      };
+      await api(`/api/posts/${encodeURIComponent(post.id)}`, {
+        method: "PUT",
+        body: { overrides: nextOverrides },
+      });
+      await refreshAll();
+      await loadPreviews(post.id);
+      toast(`已保存 ${PLATFORM_META[p].name} 专属微调`);
+      render();
+    };
+  });
+
+  // 拖拽重排图片 + 左右按钮交换 + 设封面 + 删除
+  const applyReorder = async (nextImages, nextCover) => {
+    await api(`/api/posts/${encodeURIComponent(post.id)}/media/reorder`, {
+      method: "PUT",
+      body: {
+        ...(nextImages ? { images: nextImages } : {}),
+        ...(nextCover !== undefined ? { cover: nextCover } : {}),
+      },
+    });
+    await refreshAll();
+    await loadPreviews(post.id);
+    render();
+  };
+
+  let dragFromIdx = null;
+  el.querySelectorAll("#mediaSortableGrid .media-card").forEach((card) => {
+    card.addEventListener("dragstart", () => {
+      dragFromIdx = Number(card.getAttribute("data-img-idx"));
+      card.classList.add("dragging");
+    });
+    card.addEventListener("dragend", () => {
+      card.classList.remove("dragging");
+      el.querySelectorAll(".drag-over").forEach((c) => c.classList.remove("drag-over"));
+    });
+    card.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      card.classList.add("drag-over");
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+    card.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      card.classList.remove("drag-over");
+      const toIdx = Number(card.getAttribute("data-img-idx"));
+      if (dragFromIdx === null || dragFromIdx === toIdx) return;
+      const arr = [...images];
+      const [moved] = arr.splice(dragFromIdx, 1);
+      arr.splice(toIdx, 0, moved);
+      await applyReorder(arr);
+      toast("已调整图片顺序");
+    });
+  });
+
+  el.querySelectorAll("[data-move-left]").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.getAttribute("data-move-left"));
+      if (idx <= 0) return;
+      const arr = [...images];
+      [arr[idx - 1], arr[idx]] = [arr[idx], arr[idx - 1]];
+      await applyReorder(arr);
+    };
+  });
+  el.querySelectorAll("[data-move-right]").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.getAttribute("data-move-right"));
+      if (idx >= images.length - 1) return;
+      const arr = [...images];
+      [arr[idx + 1], arr[idx]] = [arr[idx], arr[idx + 1]];
+      await applyReorder(arr);
+    };
+  });
+  el.querySelectorAll("[data-set-cover]").forEach((btn) => {
+    btn.onclick = async () => {
+      const imgPath = btn.getAttribute("data-set-cover");
+      await applyReorder(null, imgPath);
+      toast("已设为封面底图");
+    };
+  });
+  el.querySelectorAll("[data-del-img]").forEach((btn) => {
+    btn.onclick = async () => {
+      const imgPath = btn.getAttribute("data-del-img");
+      await api(`/api/posts/${encodeURIComponent(post.id)}/media`, {
+        method: "DELETE",
+        body: { file: imgPath, role: "image" },
+      });
+      await refreshAll();
+      await loadPreviews(post.id);
+      toast("已删除图片");
+      render();
+    };
+  });
+  el.querySelector("[data-del-video]")?.addEventListener("click", async () => {
+    await api(`/api/posts/${encodeURIComponent(post.id)}/media`, {
+      method: "DELETE",
+      body: { file: post.video, role: "video" },
+    });
+    await refreshAll();
+    toast("已删除视频");
+    render();
+  });
+  el.querySelector("[data-del-cover]")?.addEventListener("click", async () => {
+    await api(`/api/posts/${encodeURIComponent(post.id)}/media`, {
+      method: "DELETE",
+      body: { file: post.cover, role: "cover" },
+    });
+    await refreshAll();
+    toast("已移除封面底图");
+    render();
+  });
+
+  document.getElementById("btnJumpCoverTab")?.addEventListener("click", () => {
+    state.editorTab = "cover";
+    render();
+  });
+  document.getElementById("btnCropStandaloneCover")?.addEventListener("click", () => {
+    state.editorTab = "cover";
+    render();
+  });
+  document.getElementById("btnExtractFrame")?.addEventListener("click", async () => {
+    try {
+      toast("正在从视频抽取高清封面帧…");
+      await api(`/api/posts/${encodeURIComponent(post.id)}/extract-frame`, {
+        method: "POST",
+        body: { sec: 0.5 },
+      });
+      await refreshAll();
+      state.editorTab = "cover";
+      toast("已抽取视频帧作为封面底图，可直接裁切各平台尺寸");
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
   });
 
   const collectForm = () => {
@@ -547,10 +851,9 @@ function renderEditorView(el, post) {
   };
 
   const saveCurrent = async (silent = false) => {
-    const payload = collectForm();
     const res = await api(`/api/posts/${encodeURIComponent(post.id)}`, {
       method: "PUT",
-      body: payload,
+      body: collectForm(),
     });
     await refreshAll();
     await loadPreviews(post.id);
@@ -581,22 +884,8 @@ function renderEditorView(el, post) {
 
   document.getElementById("uploadMediaInput").onchange = (e) =>
     handleUpload(e.target.files, "auto").catch((err) => toast(err.message));
-  document.getElementById("uploadAudioInput").onchange = (e) =>
-    handleUpload(e.target.files, "audio").catch((err) => toast(err.message));
   document.getElementById("uploadCoverInput").onchange = (e) =>
     handleUpload(e.target.files, "cover").catch((err) => toast(err.message));
-
-  document.getElementById("btnRenderSlideshow")?.addEventListener("click", async () => {
-    toast("正在用 FFmpeg 合成图集音乐视频…");
-    try {
-      await saveCurrent(true);
-      await api(`/api/posts/${encodeURIComponent(post.id)}/render-slideshow`, { method: "POST" });
-      await refreshAll();
-      toast("合成完成，已可预览");
-    } catch (err) {
-      toast(err.message);
-    }
-  });
 
   const startPublishJob = async (opts) => {
     try {
@@ -627,6 +916,267 @@ function renderEditorView(el, post) {
   };
 }
 
+/* ==================== 2B. 可视化多平台封面裁切工作台（原生 Pointer 交互 + 锁比例 + 真像素 FFmpeg 导出） ==================== */
+function computeMaxCenteredCrop(imgW, imgH, targetRatio) {
+  const imgRatio = imgW / imgH;
+  let w, h;
+  if (imgRatio > targetRatio) {
+    h = 1;
+    w = targetRatio / imgRatio;
+  } else {
+    w = 1;
+    h = imgRatio / targetRatio;
+  }
+  return {
+    x: Number(((1 - w) / 2).toFixed(4)),
+    y: Number(((1 - h) / 2).toFixed(4)),
+    w: Number(w.toFixed(4)),
+    h: Number(h.toFixed(4)),
+  };
+}
+
+function renderCoverStudio(el, post) {
+  const candidates = [];
+  if (post.cover) candidates.push(post.cover);
+  for (const img of post.images || []) {
+    if (!candidates.includes(img)) candidates.push(img);
+  }
+
+  if (candidates.length === 0) {
+    el.innerHTML = `
+      <div class="panel" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>还没有可用于裁切的图片。请先上传封面图、图片素材，或从视频中截取一帧。</div>
+        <button class="btn btn-primary btn-sm" id="backToUpload">返回上传素材</button>
+      </div>
+    `;
+    document.getElementById("backToUpload").onclick = () => {
+      state.editorTab = "compose";
+      render();
+    };
+    return;
+  }
+
+  if (!state.cropSource || !candidates.includes(state.cropSource)) {
+    state.cropSource = post.cover || candidates[0];
+  }
+
+  const presetObj = COVER_PRESETS.find((c) => c.id === state.cropPreset) || COVER_PRESETS[0];
+  const savedCrops = post.cover_crops || {};
+
+  el.innerHTML = `
+    <div class="cropper-shell">
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">可视化裁切 · ${presetObj.label}（${presetObj.platforms}）</h2>
+          <div style="display:flex;gap:8px;align-items:center">
+            ${candidates.length > 1
+              ? `<select id="cropSourceSelect" class="select" style="height:30px;padding:2px 8px;font-size:12px;width:160px">
+                  ${candidates.map((c, idx) => `<option value="${esc(c)}" ${c === state.cropSource ? "selected" : ""}>底图 ${idx + 1}: ${esc(c.split("/").pop())}</option>`).join("")}
+                </select>`
+              : ""}
+            <button class="btn btn-secondary btn-sm" id="btnResetCrop">居中铺满</button>
+            <button class="btn btn-primary btn-sm" id="btnSaveCrop">保存此比例封面</button>
+          </div>
+        </div>
+
+        <div class="crop-stage-wrap">
+          <div class="crop-stage" id="cropStage">
+            <img id="cropImg" src="${mediaUrl(post.id, state.cropSource)}" alt="封面源图" draggable="false" />
+            <div class="crop-box" id="cropBox">
+              <div class="crop-grid-v1"></div>
+              <div class="crop-grid-v2"></div>
+              <div class="crop-grid-h1"></div>
+              <div class="crop-grid-h2"></div>
+              <div class="crop-handle nw" data-handle="nw"></div>
+              <div class="crop-handle ne" data-handle="ne"></div>
+              <div class="crop-handle sw" data-handle="sw"></div>
+              <div class="crop-handle se" data-handle="se"></div>
+            </div>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:12px;color:var(--ink-2)">
+          <span>拖动白框调整构图位置，拖动四角等比缩放范围（严格锁定 ${presetObj.id} 比例）</span>
+          <span id="cropReadout" style="font-variant-numeric:tabular-nums"></span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 class="panel-title">各平台封面比例</h2>
+          <button class="btn btn-secondary btn-sm" id="btnBatchAutoCrop">一键生成全套</button>
+        </div>
+        <div class="crop-ratio-list">
+          ${COVER_PRESETS.map((cp) => {
+            const done = savedCrops[cp.id];
+            return `
+              <button type="button" class="crop-ratio-item ${cp.id === state.cropPreset ? "active" : ""}" data-select-preset="${cp.id}">
+                <div style="min-width:0">
+                  <div style="font-weight:600;font-size:13px">${cp.label}</div>
+                  <div style="font-size:12px;color:var(--ink-2)">${cp.platforms}</div>
+                  <div style="margin-top:4px"><span class="badge ${done?.output ? "ok" : ""}">${done?.output ? "已生成" : "未裁切"}</span></div>
+                </div>
+                ${done?.output ? `<img class="crop-mini-prev" src="${mediaUrl(post.id, done.output)}" alt="${cp.id}" />` : `<div class="crop-mini-prev" style="display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--ink-3)">${cp.id}</div>`}
+              </button>
+            `;
+          }).join("")}
+        </div>
+      </div>
+    </div>
+  `;
+
+  const imgEl = document.getElementById("cropImg");
+  const boxEl = document.getElementById("cropBox");
+  const readoutEl = document.getElementById("cropReadout");
+
+  const paintBox = () => {
+    const r = state.cropRect;
+    boxEl.style.left = (r.x * 100).toFixed(3) + "%";
+    boxEl.style.top = (r.y * 100).toFixed(3) + "%";
+    boxEl.style.width = (r.w * 100).toFixed(3) + "%";
+    boxEl.style.height = (r.h * 100).toFixed(3) + "%";
+    const pxW = Math.round(r.w * state.cropImgNatural.w);
+    const pxH = Math.round(r.h * state.cropImgNatural.h);
+    readoutEl.textContent = `选区约 ${pxW} × ${pxH} px`;
+  };
+
+  const initCropForImage = () => {
+    const nw = imgEl.naturalWidth || 1000;
+    const nh = imgEl.naturalHeight || 1000;
+    state.cropImgNatural = { w: nw, h: nh };
+    const existing = savedCrops[presetObj.id];
+    if (existing && existing.source === state.cropSource) {
+      state.cropRect = { x: existing.x, y: existing.y, w: existing.w, h: existing.h };
+    } else {
+      state.cropRect = computeMaxCenteredCrop(nw, nh, presetObj.ratio);
+    }
+    paintBox();
+  };
+
+  if (imgEl.complete && imgEl.naturalWidth > 0) initCropForImage();
+  else imgEl.onload = initCropForImage;
+
+  // 指针拖拽（移动框 / 四角等比缩放）
+  let dragMode = null; // "move" | "nw" | "ne" | "sw" | "se"
+  let startPt = null;
+  let startRect = null;
+
+  boxEl.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    const handle = e.target.getAttribute?.("data-handle");
+    dragMode = handle || "move";
+    startPt = { x: e.clientX, y: e.clientY };
+    startRect = { ...state.cropRect };
+    boxEl.setPointerCapture(e.pointerId);
+  });
+
+  boxEl.addEventListener("pointermove", (e) => {
+    if (!dragMode || !startPt || !startRect) return;
+    const rect = imgEl.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dx = (e.clientX - startPt.x) / rect.width;
+    const dy = (e.clientY - startPt.y) / rect.height;
+    const imgRatio = state.cropImgNatural.w / state.cropImgNatural.h;
+    const targetRatio = presetObj.ratio;
+
+    if (dragMode === "move") {
+      const nx = Math.max(0, Math.min(1 - startRect.w, startRect.x + dx));
+      const ny = Math.max(0, Math.min(1 - startRect.h, startRect.y + dy));
+      state.cropRect = { ...startRect, x: nx, y: ny };
+    } else {
+      // 等比缩放：保持 (w * imgW) / (h * imgH) = targetRatio => h = w * imgRatio / targetRatio
+      const signX = dragMode.includes("e") ? 1 : -1;
+      const deltaW = signX * dx;
+      let nw = Math.max(0.15, Math.min(1, startRect.w + deltaW));
+      let nh = (nw * imgRatio) / targetRatio;
+      if (nh > 1) {
+        nh = 1;
+        nw = (nh * targetRatio) / imgRatio;
+      }
+      if (nh < 0.15) {
+        nh = 0.15;
+        nw = (nh * targetRatio) / imgRatio;
+      }
+      let nx = dragMode.includes("w") ? startRect.x + (startRect.w - nw) : startRect.x;
+      let ny = dragMode.includes("n") ? startRect.y + (startRect.h - nh) : startRect.y;
+      nx = Math.max(0, Math.min(1 - nw, nx));
+      ny = Math.max(0, Math.min(1 - nh, ny));
+      state.cropRect = { x: nx, y: ny, w: nw, h: nh };
+    }
+    paintBox();
+  });
+
+  boxEl.addEventListener("pointerup", (e) => {
+    dragMode = null;
+    try { boxEl.releasePointerCapture(e.pointerId); } catch {}
+  });
+
+  document.getElementById("cropSourceSelect")?.addEventListener("change", (e) => {
+    state.cropSource = e.target.value;
+    render();
+  });
+
+  document.getElementById("btnResetCrop").onclick = () => {
+    state.cropRect = computeMaxCenteredCrop(state.cropImgNatural.w, state.cropImgNatural.h, presetObj.ratio);
+    paintBox();
+  };
+
+  document.getElementById("btnSaveCrop").onclick = async () => {
+    try {
+      toast(`正在导出 ${presetObj.id} 封面…`);
+      await api(`/api/posts/${encodeURIComponent(post.id)}/cover-crop`, {
+        method: "POST",
+        body: {
+          preset: presetObj.id,
+          crop: { ...state.cropRect, source: state.cropSource },
+        },
+      });
+      state.cropCacheBust = Date.now();
+      await refreshAll();
+      await loadPreviews(post.id);
+      toast(`已保存 ${presetObj.id} 高清封面`);
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  document.getElementById("btnBatchAutoCrop").onclick = async () => {
+    try {
+      toast("正在按当前底图批量生成 5 套常用平台封面…");
+      for (const cp of COVER_PRESETS.slice(0, 5)) {
+        const autoRect = computeMaxCenteredCrop(state.cropImgNatural.w, state.cropImgNatural.h, cp.ratio);
+        await api(`/api/posts/${encodeURIComponent(post.id)}/cover-crop`, {
+          method: "POST",
+          body: { preset: cp.id, crop: { ...autoRect, source: state.cropSource } },
+        });
+      }
+      state.cropCacheBust = Date.now();
+      await refreshAll();
+      await loadPreviews(post.id);
+      toast("已生成全部 5 套比例封面，可点击任意一项微调构图");
+      render();
+    } catch (err) {
+      toast(err.message);
+    }
+  };
+
+  el.querySelectorAll("[data-select-preset]").forEach((btn) => {
+    btn.onclick = () => {
+      state.cropPreset = btn.getAttribute("data-select-preset");
+      render();
+    };
+  });
+
+  document.getElementById("btnSavePost").onclick = () => document.getElementById("btnSaveCrop").click();
+  document.getElementById("btnRunPublish").onclick = () => {
+    state.editorTab = "compose";
+    render();
+    toast("已切回素材与文案页，确认后点击一键发布");
+  };
+}
+
+/* ==================== 3. 发布监控 ==================== */
 function renderMonitorView(el) {
   const health = state.overview?.health;
   const bound = state.overview?.boundAccounts || {};
@@ -730,6 +1280,7 @@ function renderMonitorView(el) {
   });
 }
 
+/* ==================== 4. 数据看板 ==================== */
 function renderAnalyticsView(el) {
   const snaps = state.analytics.snapshots || [];
 
@@ -816,6 +1367,7 @@ function renderAnalyticsView(el) {
   };
 }
 
+/* ==================== 5. 设置与账号（含最新模型一键拉取 / 连通实测 / 代理开关） ==================== */
 function renderSettingsView(el) {
   const s = state.settings;
   const srv = state.serverSettings;
@@ -829,7 +1381,7 @@ function renderSettingsView(el) {
       <div class="panel-head"><h2 class="panel-title">Mac 后端与手机配对</h2></div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
         <div class="field">
-          <label>后端地址（电脑本机 / 局域网 / 外网隧道）</label>
+          <label>后端地址（本机 / 局域网 / 外网隧道）</label>
           <input id="setServerUrl" class="input" value="${esc(s.serverUrl)}" placeholder="http://127.0.0.1:3939" />
         </div>
         <div class="field">
@@ -845,6 +1397,52 @@ function renderSettingsView(el) {
         </div>
       `
         : ""}
+    </div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2 class="panel-title">Agent 模型与 API Key（支持一键拉取最新模型列表 & 连通实测）</h2>
+      </div>
+      ${s.models
+        .map((m, idx) => {
+          const fetched = state.fetchedModelOptions[idx] || [];
+          return `
+          <div class="preview-row" style="margin-bottom:10px">
+            <div style="display:grid;grid-template-columns:1.1fr 0.9fr 1.2fr;gap:8px">
+              <div class="field" style="margin:0"><label>名称</label><input class="input m-label" data-idx="${idx}" value="${esc(m.label)}" /></div>
+              <div class="field" style="margin:0"><label>协议</label>
+                <select class="select m-provider" data-idx="${idx}">
+                  <option value="openai-compatible" ${m.provider === "openai-compatible" ? "selected" : ""}>OpenAI 兼容</option>
+                  <option value="anthropic" ${m.provider === "anthropic" ? "selected" : ""}>Anthropic</option>
+                  <option value="gemini" ${m.provider === "gemini" ? "selected" : ""}>Google Gemini</option>
+                </select>
+              </div>
+              <div class="field" style="margin:0">
+                <label>模型 ID</label>
+                <input class="input m-model" list="mlist_${idx}" data-idx="${idx}" value="${esc(m.model)}" />
+                <datalist id="mlist_${idx}">
+                  ${fetched.map((id) => `<option value="${esc(id)}"></option>`).join("")}
+                </datalist>
+              </div>
+            </div>
+            <div style="display:grid;grid-template-columns:1.2fr 1.2fr;gap:8px;margin-top:8px">
+              <div class="field" style="margin:0"><label>Base URL（若用第三方中转 Key，务必改成中转站地址）</label><input class="input m-url" data-idx="${idx}" value="${esc(m.baseUrl)}" /></div>
+              <div class="field" style="margin:0"><label>API Key</label><input class="input m-key" type="password" data-idx="${idx}" value="${esc(m.apiKey || "")}" placeholder="sk-..." /></div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:8px;flex-wrap:wrap;gap:8px">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)">
+                <input type="checkbox" class="m-proxy" data-idx="${idx}" ${m.useProxy ? "checked" : ""} />
+                走海外代理（OpenAI / Claude / Gemini / OpenRouter 建议勾选）
+              </label>
+              <div style="display:flex;gap:6px">
+                <button type="button" class="btn btn-secondary btn-xs" data-fetch-models="${idx}">拉取最新模型</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-test-model="${idx}">测试连接</button>
+              </div>
+            </div>
+          </div>
+        `;
+        })
+        .join("")}
     </div>
 
     ${Object.keys(platforms).length > 0
@@ -892,36 +1490,49 @@ function renderSettingsView(el) {
       </div>
     `
       : ""}
-
-    <div class="panel">
-      <div class="panel-head">
-        <h2 class="panel-title">Agent 模型与 API Key（保存至本机 Mac，电脑和手机共享）</h2>
-      </div>
-      ${s.models
-        .map(
-          (m, idx) => `
-          <div class="preview-row" style="margin-bottom:10px">
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
-              <div class="field" style="margin:0"><label>名称</label><input class="input m-label" data-idx="${idx}" value="${esc(m.label)}" /></div>
-              <div class="field" style="margin:0"><label>协议</label>
-                <select class="select m-provider" data-idx="${idx}">
-                  <option value="openai-compatible" ${m.provider === "openai-compatible" ? "selected" : ""}>OpenAI 兼容</option>
-                  <option value="anthropic" ${m.provider === "anthropic" ? "selected" : ""}>Anthropic</option>
-                  <option value="gemini" ${m.provider === "gemini" ? "selected" : ""}>Google Gemini</option>
-                </select>
-              </div>
-              <div class="field" style="margin:0"><label>模型名</label><input class="input m-model" data-idx="${idx}" value="${esc(m.model)}" /></div>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px">
-              <div class="field" style="margin:0"><label>Base URL</label><input class="input m-url" data-idx="${idx}" value="${esc(m.baseUrl)}" /></div>
-              <div class="field" style="margin:0"><label>API Key</label><input class="input m-key" type="password" data-idx="${idx}" value="${esc(m.apiKey || "")}" placeholder="sk-..." /></div>
-            </div>
-          </div>
-        `
-        )
-        .join("")}
-    </div>
   `;
+
+  const readModelRow = (idx) => ({
+    ...state.settings.models[idx],
+    label: el.querySelector(`.m-label[data-idx="${idx}"]`).value.trim(),
+    provider: el.querySelector(`.m-provider[data-idx="${idx}"]`).value,
+    model: el.querySelector(`.m-model[data-idx="${idx}"]`).value.trim(),
+    baseUrl: el.querySelector(`.m-url[data-idx="${idx}"]`).value.trim(),
+    apiKey: el.querySelector(`.m-key[data-idx="${idx}"]`).value.trim(),
+    useProxy: el.querySelector(`.m-proxy[data-idx="${idx}"]`).checked,
+  });
+
+  // 一键拉取供应商最新模型列表
+  el.querySelectorAll("[data-fetch-models]").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.getAttribute("data-fetch-models"));
+      const m = readModelRow(idx);
+      try {
+        toast("正在拉取该接口最新可用模型…");
+        const res = await api("/api/agent/models", { method: "POST", body: m });
+        state.fetchedModelOptions[idx] = res.models || [];
+        render();
+        toast(`已拉取 ${(res.models || []).length} 个模型，点击「模型 ID」输入框可直接下拉选择`);
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  });
+
+  // 一键连通实测
+  el.querySelectorAll("[data-test-model]").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.getAttribute("data-test-model"));
+      const m = readModelRow(idx);
+      try {
+        toast(`正在测试 ${m.model}…`);
+        const res = await api("/api/agent/test", { method: "POST", body: m });
+        toast(`测试通过（${res.latencyMs}ms）：${res.reply}`);
+      } catch (err) {
+        toast(err.message);
+      }
+    };
+  });
 
   document.getElementById("copyMobilePairBtn")?.addEventListener("click", async () => {
     try {
@@ -948,14 +1559,7 @@ function renderSettingsView(el) {
   });
 
   document.getElementById("btnSaveSettings").onclick = async () => {
-    const models = state.settings.models.map((m, idx) => ({
-      ...m,
-      label: el.querySelector(`.m-label[data-idx="${idx}"]`).value.trim() || m.label,
-      provider: el.querySelector(`.m-provider[data-idx="${idx}"]`).value,
-      model: el.querySelector(`.m-model[data-idx="${idx}"]`).value.trim() || m.model,
-      baseUrl: el.querySelector(`.m-url[data-idx="${idx}"]`).value.trim(),
-      apiKey: el.querySelector(`.m-key[data-idx="${idx}"]`).value.trim(),
-    }));
+    const models = state.settings.models.map((_, idx) => readModelRow(idx));
     state.settings = {
       ...state.settings,
       serverUrl: document.getElementById("setServerUrl").value.trim(),
@@ -964,7 +1568,6 @@ function renderSettingsView(el) {
     };
     saveLocalSettings(state.settings);
 
-    // 如果已连上后端，同时把平台策略与模型 Key 持久化到本机 Mac（实现手机与电脑共享配置）
     const platformPatch = {};
     el.querySelectorAll(".p-enabled").forEach((chk) => {
       const pid = chk.getAttribute("data-pid");
@@ -1074,7 +1677,7 @@ function renderAgentModelSelect() {
   sel.innerHTML = state.settings.models
     .map(
       (m) =>
-        `<option value="${esc(m.id)}" ${m.id === state.settings.activeModelId ? "selected" : ""}>${esc(m.label)}${m.apiKey ? "" : " (未填Key)"}</option>`
+        `<option value="${esc(m.id)}" ${m.id === state.settings.activeModelId ? "selected" : ""}>${esc(m.label)} · ${esc(m.model)}${m.apiKey ? "" : " (未填Key)"}</option>`
     )
     .join("");
   sel.onchange = () => {
@@ -1086,12 +1689,12 @@ function renderAgentModelSelect() {
 function renderChatMessages() {
   const box = document.getElementById("chatMessages");
   if (state.chatMessages.length === 0) {
-    box.innerHTML = `<div class="msg assistant">你可以让我改写 8 平台中英文文案、优化标题，或复盘最近数据。API Key 在「设置」里填一次，电脑和手机都会自动共用。</div>`;
+    box.innerHTML = `<div class="msg assistant">你可以让我改写 8 平台中英文文案、优化标题，或复盘最近数据。API Key 在「设置」里点「测试连接」确认可用后即可直接使用。</div>`;
     return;
   }
   box.innerHTML = state.chatMessages
     .map((m, idx) => {
-      const canApply = m.role === "assistant" && m.parsedJson && state.view === "editor" && state.activePostId;
+      const canApply = m.role === "assistant" && m.parsedJson && state.view === "editor" && state.editorTab === "compose" && state.activePostId;
       return `
         <div class="msg ${m.role}">
           <div>${esc(m.content)}</div>
@@ -1133,7 +1736,7 @@ async function sendChat(text) {
   if (!content || state.chatSending) return;
   const model = state.settings.models.find((m) => m.id === state.settings.activeModelId) || state.settings.models[0];
   if (!model?.apiKey) {
-    toast("请先在「设置」里填入该模型的 API Key");
+    toast("请先在「设置」里填入该模型的 API Key 并点「测试连接」");
     setView("settings");
     toggleChat(false);
     return;
@@ -1162,6 +1765,7 @@ async function sendChat(text) {
         baseUrl: model.baseUrl,
         apiKey: model.apiKey,
         model: model.model,
+        useProxy: model.useProxy,
         messages: [
           { role: "system", content: systemPrompt },
           ...state.chatMessages.slice(-10).map((m) => ({ role: m.role, content: m.content })),
